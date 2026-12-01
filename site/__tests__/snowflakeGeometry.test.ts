@@ -5,24 +5,33 @@ import {
   AGENT_EYE,
   AGENT_MOUTH,
   AGENT_PUPIL,
+  DARK_BODY_SHADE,
   DENSITY_TIERS,
+  KIND_DOT,
+  KIND_LAMBDA,
+  LAMBDA_BEVEL,
+  LAMBDA_CENTROID,
+  LAMBDA_DEPTH,
+  LAMBDA_GLYPH_EVERY,
+  LAMBDA_OUTLINE,
+  LAMBDA_SCALE,
   SNOWFLAKE_BASE_DISTANCE,
   SNOWFLAKE_DESIRED_OFFSET,
   SNOWFLAKE_EDGE_LIMIT,
   SNOWFLAKE_FLAKE_RADIUS,
   SNOWFLAKE_FOV_DEGREES,
+  SITE_BLUE,
+  bodyIsLight,
   buildAgentFacePoints,
-  buildGlyphPointData,
-  concatGlyphPointData,
+  buildLambdaBodies,
+  concatParticleData,
+  lambdaTint,
   seededNoise,
   selectDensityTier,
   snowflakeCameraDistance,
   snowflakeHorizontalOffset,
 } from "../lib/snowflakeGeometry";
-import { GLYPH_CHARACTERS } from "../lib/glyphCharacters";
-
-const filledMask = (width: number, height: number) =>
-  new Uint8Array(width * height).fill(255);
+import { BODY_COUNT, BUILD_BODY_STAGGER, BUILD_JITTER } from "../lib/snowflakeTimeline";
 
 describe("snowflake density", () => {
   it("selects bounded tiers for representative mobile, desktop, and high-density widths", () => {
@@ -83,144 +92,89 @@ describe("seededNoise", () => {
   });
 });
 
-describe("buildGlyphPointData", () => {
-  it("maps mask samples into aspect-correct canonical coordinates", () => {
-    const tier = { ...DENSITY_TIERS.desktop, pointCap: 20 };
-    const data = buildGlyphPointData({
-      alpha: new Uint8Array([255, 0, 0, 255]),
-      width: 2,
-      height: 2,
-      tier,
-      seed: 9,
-    });
+describe("buildLambdaBodies", () => {
+  const tier = { ...DENSITY_TIERS.mobile, pointCap: 1_200 };
+  const bodies = buildLambdaBodies({ tier, seed: 7 });
 
-    expect(data.count).toBe(2);
-    expect(Array.from(data.positions.filter((_, index) => index % 3 === 0))).toEqual([
-      -0.5, 0.5,
-    ]);
-    expect(Array.from(data.positions.filter((_, index) => index % 3 === 1))).toEqual([
-      0.5, -0.5,
-    ]);
+  it("splits the point budget evenly across six bodies", () => {
+    expect(bodies.count).toBe(1_200);
+    for (let body = 0; body < BODY_COUNT; body += 1) {
+      expect(Array.from(bodies.body).filter((value) => value === body)).toHaveLength(200);
+    }
+    expect(bodies.positions).toHaveLength(bodies.count * 3);
+    expect(bodies.normals).toHaveLength(bodies.count * 3);
+    expect(bodies.tint).toHaveLength(bodies.count * 3);
   });
 
-  it("is byte-identical for the same input and preserves all samples below the cap", () => {
-    const input = {
-      alpha: new Uint8Array([255, 128, 0, 64, 255, 0]),
-      width: 3,
-      height: 2,
-      tier: { ...DENSITY_TIERS.mobile, pointCap: 10 },
-      seed: 123,
+  it("is deterministic for a given seed", () => {
+    expect(buildLambdaBodies({ tier, seed: 7 })).toEqual(bodies);
+    expect(buildLambdaBodies({ tier, seed: 8 }).positions).not.toEqual(bodies.positions);
+  });
+
+  it("samples the surface of a beveled solid lambda inside the flake radius", () => {
+    let front = 0;
+    let back = 0;
+    for (let i = 0; i < bodies.count; i += 1) {
+      const [x, y, z] = bodies.positions.subarray(i * 3, i * 3 + 3);
+      const [nx, ny, nz] = bodies.normals.subarray(i * 3, i * 3 + 3);
+      expect(Math.hypot(x, y)).toBeLessThanOrEqual(SNOWFLAKE_FLAKE_RADIUS + LAMBDA_BEVEL * 2);
+      expect(Math.abs(z)).toBeLessThanOrEqual(LAMBDA_DEPTH / 2 + 1e-6);
+      expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 4);
+      if (nz > 0.9) front += 1;
+      if (nz < -0.9) back += 1;
+    }
+    expect(front).toBeGreaterThan(bodies.count * 0.2);
+    expect(back).toBeGreaterThan(bodies.count * 0.2);
+    expect(front + back).toBeLessThan(bodies.count);
+  });
+
+  it("alternates dark and light bodies in the site's single blue", () => {
+    const luminance = (i: number) => bodies.tint[i * 3] + bodies.tint[i * 3 + 1] + bodies.tint[i * 3 + 2];
+    const mean = (body: number) => {
+      const indices = Array.from({ length: bodies.count }, (_, i) => i).filter((i) => bodies.body[i] === body);
+      return indices.reduce((sum, i) => sum + luminance(i), 0) / indices.length;
     };
-    const first = buildGlyphPointData(input);
-    const second = buildGlyphPointData(input);
-
-    expect(first.count).toBe(4);
-    expect(first.positions).toEqual(second.positions);
-    expect(first.glyphIndices).toEqual(second.glyphIndices);
-    expect(first.brightness).toEqual(second.brightness);
-    expect(first.phase).toEqual(second.phase);
-    expect(first.baseSize).toEqual(second.baseSize);
+    expect(bodyIsLight(0)).toBe(false);
+    expect(bodyIsLight(1)).toBe(true);
+    expect(mean(1)).toBeGreaterThan(mean(0));
+    expect(lambdaTint(1, -42.7, -164.5)).toEqual([...SITE_BLUE]);
+    const dark = lambdaTint(0, -42.7, -164.5);
+    dark.forEach((channel, i) => expect(channel).toBeCloseTo(SITE_BLUE[i] * DARK_BODY_SHADE));
+    expect(lambdaTint(1, -131.4, -9.4)[2]).toBeLessThan(SITE_BLUE[2]);
   });
 
-  it("never exceeds the tier cap and keeps samples distributed across the mask", () => {
-    const tier = { ...DENSITY_TIERS.mobile, pointCap: 12 };
-    const data = buildGlyphPointData({
-      alpha: filledMask(20, 10),
-      width: 20,
-      height: 10,
-      tier,
-      seed: 4,
+  it("mixes in a sparse set of lambda glyphs and staggers the build body by body", () => {
+    const glyphs = Array.from(bodies.kind).filter((kind) => kind === KIND_LAMBDA).length;
+    expect(glyphs).toBeGreaterThan(bodies.count / LAMBDA_GLYPH_EVERY / 2);
+    expect(glyphs).toBeLessThan((bodies.count / LAMBDA_GLYPH_EVERY) * 2);
+    expect(Array.from(bodies.kind).every((kind) => kind === KIND_DOT || kind === KIND_LAMBDA)).toBe(true);
+    for (let i = 0; i < bodies.count; i += 1) {
+      expect(bodies.buildDelay[i]).toBeGreaterThanOrEqual(bodies.body[i] * BUILD_BODY_STAGGER);
+      expect(bodies.buildDelay[i]).toBeLessThan(bodies.body[i] * BUILD_BODY_STAGGER + BUILD_JITTER);
+    }
+  });
+
+  it("places the outline's centroid at the published lambda centroid", () => {
+    let area = 0;
+    let cx = 0;
+    let cy = 0;
+    LAMBDA_OUTLINE.forEach(([x0, y0], i) => {
+      const [x1, y1] = LAMBDA_OUTLINE[(i + 1) % LAMBDA_OUTLINE.length];
+      const cross = x0 * y1 - x1 * y0;
+      area += cross / 2;
+      cx += (x0 + x1) * cross;
+      cy += (y0 + y1) * cross;
     });
-    const xs = Array.from(data.positions.filter((_, index) => index % 3 === 0));
-    const ys = Array.from(data.positions.filter((_, index) => index % 3 === 1));
-
-    expect(data.count).toBe(12);
-    expect(Math.min(...xs)).toBeLessThan(-0.7);
-    expect(Math.max(...xs)).toBeGreaterThan(0.7);
-    expect(Math.min(...ys)).toBeLessThan(-0.35);
-    expect(Math.max(...ys)).toBeGreaterThan(0.35);
+    expect((cx / (6 * area)) * LAMBDA_SCALE).toBeCloseTo(LAMBDA_CENTROID[0], 3);
+    expect((cy / (6 * area)) * LAMBDA_SCALE).toBeCloseTo(LAMBDA_CENTROID[1], 3);
   });
 
-  it("uses valid glyphs and shallow, bounded, approximately symmetric extrusion", () => {
-    const tier = { ...DENSITY_TIERS.high, pointCap: 100, zDepth: 0.08 };
-    const data = buildGlyphPointData({
-      alpha: filledMask(9, 9),
-      width: 9,
-      height: 9,
-      tier,
-      seed: 51,
-    });
-    const zs = Array.from(data.positions.filter((_, index) => index % 3 === 2));
-    const mean = zs.reduce((sum, value) => sum + value, 0) / zs.length;
-
-    expect(Math.max(...data.glyphIndices)).toBeLessThan(GLYPH_CHARACTERS.length);
-    expect(Math.min(...data.glyphIndices)).toBeGreaterThanOrEqual(0);
-    expect(Math.max(...zs)).toBeLessThanOrEqual(tier.zDepth);
-    expect(Math.min(...zs)).toBeGreaterThanOrEqual(-tier.zDepth);
-    expect(Math.abs(mean)).toBeLessThan(0.015);
+  it.each([2.5, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid pointCap %s", (pointCap) => {
+    expect(() => buildLambdaBodies({ tier: { ...DENSITY_TIERS.mobile, pointCap } })).toThrowError(RangeError);
   });
-
-  it.each([2.5, -1, Number.NaN, Number.POSITIVE_INFINITY])(
-    "rejects invalid pointCap %s before allocating output",
-    (pointCap) => {
-      expect(() => buildGlyphPointData({
-        alpha: filledMask(2, 2),
-        width: 2,
-        height: 2,
-        tier: { ...DENSITY_TIERS.mobile, pointCap },
-      })).toThrowError(RangeError);
-    },
-  );
-
-  it.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(
-    "rejects invalid zDepth %s",
-    (zDepth) => {
-      expect(() => buildGlyphPointData({
-        alpha: filledMask(2, 2),
-        width: 2,
-        height: 2,
-        tier: { ...DENSITY_TIERS.mobile, zDepth },
-      })).toThrowError(RangeError);
-    },
-  );
-
-  it.each([-1, 256, Number.NaN, Number.POSITIVE_INFINITY])(
-    "rejects invalid alphaThreshold %s",
-    (alphaThreshold) => {
-      expect(() => buildGlyphPointData({
-        alpha: filledMask(2, 2),
-        width: 2,
-        height: 2,
-        tier: DENSITY_TIERS.mobile,
-        alphaThreshold,
-      })).toThrowError(RangeError);
-    },
-  );
 
   it.each([2.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid seed %s", (seed) => {
-    expect(() => buildGlyphPointData({
-      alpha: filledMask(2, 2),
-      width: 2,
-      height: 2,
-      tier: DENSITY_TIERS.mobile,
-      seed,
-    })).toThrowError(RangeError);
-  });
-
-  it("keeps every output typed array consistent with count", () => {
-    const data = buildGlyphPointData({
-      alpha: filledMask(3, 2),
-      width: 3,
-      height: 2,
-      tier: { ...DENSITY_TIERS.mobile, pointCap: 3 },
-    });
-
-    expect(data.count).toBe(3);
-    expect(data.positions).toHaveLength(data.count * 3);
-    expect(data.glyphIndices).toHaveLength(data.count);
-    expect(data.brightness).toHaveLength(data.count);
-    expect(data.phase).toHaveLength(data.count);
-    expect(data.baseSize).toHaveLength(data.count);
+    expect(() => buildLambdaBodies({ tier: DENSITY_TIERS.mobile, seed })).toThrowError(RangeError);
   });
 });
 
@@ -245,7 +199,7 @@ describe("buildAgentFacePoints", () => {
 
   it("is deterministic for a given seed", () => {
     expect(buildAgentFacePoints(7).positions).toEqual(buildAgentFacePoints(7).positions);
-    expect(buildAgentFacePoints(7).glyphIndices).toEqual(buildAgentFacePoints(7).glyphIndices);
+    expect(buildAgentFacePoints(7).phase).toEqual(buildAgentFacePoints(7).phase);
   });
 
   it("records eye-local Y for eyes and zeroes it for the mouth", () => {
@@ -290,25 +244,29 @@ describe("buildAgentFacePoints", () => {
   });
 });
 
-describe("concatGlyphPointData", () => {
+describe("concatParticleData", () => {
   it("appends face points after the flake and zeroes the flake agent flags", () => {
-    const flake = buildGlyphPointData({
-      alpha: filledMask(4, 4),
-      width: 4,
-      height: 4,
-      tier: { ...DENSITY_TIERS.mobile, pointCap: 16 },
-    });
+    const flake = buildLambdaBodies({ tier: { ...DENSITY_TIERS.mobile, pointCap: 60 } });
     const face = buildAgentFacePoints(3);
-    const merged = concatGlyphPointData(flake, face);
+    const merged = concatParticleData(flake, face);
 
     expect(merged.count).toBe(flake.count + face.count);
     expect(merged.positions).toHaveLength(merged.count * 3);
+    expect(merged.normals).toHaveLength(merged.count * 3);
     expect(Array.from(merged.agent.subarray(0, flake.count)).every((v) => v === 0)).toBe(true);
     expect(merged.agent.subarray(flake.count)).toEqual(face.agent);
-    expect(Array.from(merged.eyeLocalY.subarray(0, flake.count)).every((v) => v === 0)).toBe(true);
     expect(merged.eyeLocalY.subarray(flake.count)).toEqual(face.eyeLocalY);
-    expect(Array.from(merged.eyeLocalX.subarray(0, flake.count)).every((v) => v === 0)).toBe(true);
     expect(merged.eyeLocalX.subarray(flake.count)).toEqual(face.eyeLocalX);
     expect(merged.positions.subarray(flake.count * 3)).toEqual(face.positions);
+    expect(merged.normals.subarray(0, flake.count * 3)).toEqual(flake.normals);
+    expect(merged.body.subarray(0, flake.count)).toEqual(flake.body);
+    expect(merged.buildDelay.subarray(0, flake.count)).toEqual(flake.buildDelay);
+  });
+
+  it("gives face points a camera-facing normal", () => {
+    const face = buildAgentFacePoints(3);
+    for (let i = 0; i < face.count; i += 1) {
+      expect(Array.from(face.normals.subarray(i * 3, i * 3 + 3))).toEqual([0, 0, 1]);
+    }
   });
 });

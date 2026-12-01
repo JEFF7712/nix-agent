@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
-import { createReadyGlyphAtlas } from "../lib/glyphAtlas";
 import { GLYPH_CHARACTERS } from "../lib/glyphCharacters";
 import { CANONICAL_GLYPH_FALLBACK } from "../lib/glyphFallback";
 import {
+  FACE_CENTER_NDC_Y,
   FACE_HAPPY_EVENT,
   PULSE_SLOT_COUNT,
   advanceWince,
@@ -28,14 +28,21 @@ import {
   SNOWFLAKE_BASE_DISTANCE,
   SNOWFLAKE_FOV_DEGREES,
   buildAgentFacePoints,
-  buildGlyphPointData,
-  concatGlyphPointData,
+  buildLambdaBodies,
+  concatParticleData,
   seededNoise,
   selectDensityTier,
   snowflakeCameraDistance,
   snowflakeHorizontalOffset,
 } from "../lib/snowflakeGeometry";
 import { fragmentShader, vertexShader } from "../lib/shaders";
+import {
+  IDLE_SWITCH,
+  SNOWFLAKE_SWITCH_EVENT,
+  advanceSwitch,
+  faceWake,
+  startSwitch,
+} from "../lib/snowflakeTimeline";
 
 export const SNOWFLAKE_CLEAR_COLOR = 0x000000;
 
@@ -120,11 +127,16 @@ async function loadCanonicalMask(signal: AbortSignal): Promise<Mask> {
   }
 }
 
-function replaceGeometryAttributes(geometry: THREE.BufferGeometry, mask: Mask, tier: DensityTier) {
-  const flake = buildGlyphPointData({ ...mask, tier, seed: 0x4e4958, alphaThreshold: 18 });
-  const points = concatGlyphPointData(flake, buildAgentFacePoints(0x4e4958));
+function replaceGeometryAttributes(geometry: THREE.BufferGeometry, tier: DensityTier) {
+  const flake = buildLambdaBodies({ tier, seed: 0x4e4958 });
+  const points = concatParticleData(flake, buildAgentFacePoints(0x4e4958));
   geometry.setAttribute("position", new THREE.BufferAttribute(points.positions, 3));
-  geometry.setAttribute("glyph", new THREE.BufferAttribute(points.glyphIndices, 1, false));
+  geometry.setAttribute("normal", new THREE.BufferAttribute(points.normals, 3));
+  geometry.setAttribute("tint", new THREE.BufferAttribute(points.tint, 3));
+  geometry.setAttribute("body", new THREE.BufferAttribute(points.body, 1));
+  geometry.setAttribute("angle", new THREE.BufferAttribute(points.angle, 1));
+  geometry.setAttribute("kind", new THREE.BufferAttribute(points.kind, 1));
+  geometry.setAttribute("buildDelay", new THREE.BufferAttribute(points.buildDelay, 1));
   geometry.setAttribute("brightness", new THREE.BufferAttribute(points.brightness, 1));
   geometry.setAttribute("phase", new THREE.BufferAttribute(points.phase, 1));
   geometry.setAttribute("baseSize", new THREE.BufferAttribute(points.baseSize, 1));
@@ -160,16 +172,9 @@ export function GlyphSnowflake() {
         if (disposed) return;
         setFallback(createCanonicalFallback(mask));
 
-        const fontFamily = getComputedStyle(host).fontFamily;
-        const atlas = await createReadyGlyphAtlas(fontFamily, { cellWidth: 96, cellHeight: 96 });
-        if (disposed || abort.signal.aborted) return;
-
         const probe = document.createElement("canvas");
         const context = probe.getContext("webgl2", { alpha: true, antialias: true });
         if (!context) throw new Error("WebGL2 is unavailable");
-        const texture = new THREE.CanvasTexture(atlas.canvas);
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.needsUpdate = true;
         const renderer = new THREE.WebGLRenderer({ canvas: probe, context, alpha: true, antialias: true });
         renderer.setClearColor(SNOWFLAKE_CLEAR_COLOR, 1);
         renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -179,22 +184,20 @@ export function GlyphSnowflake() {
         camera.position.z = SNOWFLAKE_BASE_DISTANCE;
         const geometry = new THREE.BufferGeometry();
         let tier = selectDensityTier(host.clientWidth, deviceMemory());
-        replaceGeometryAttributes(geometry, mask, tier);
+        replaceGeometryAttributes(geometry, tier);
         const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
         const uniforms = {
           uTime: { value: 0 },
           uPointer: { value: new THREE.Vector2(20, 20) },
-          uFaceNdc: { value: new THREE.Vector2(0, 0.1) },
+          uFaceNdc: { value: new THREE.Vector2(0, FACE_CENTER_NDC_Y) },
           uReducedMotion: { value: reducedMotion ? 1 : 0 },
           uPointScale: { value: 28 },
           uResolution: { value: new THREE.Vector2(1, 1) },
-          uAtlas: { value: texture },
-          uAtlasGrid: { value: new THREE.Vector2(atlas.columns, atlas.rows) },
           uAnger: { value: 0 },
           uHappy: { value: 0 },
           uHappyBlink: { value: -1 },
           uSleepy: { value: 0 },
-          uWake: { value: 0 },
+          uWake: { value: reducedMotion ? 1 : 0 },
           uPointerBlend: { value: 0 },
           uWinceAge: { value: -1 },
           uBlinkPhase: { value: 0 },
@@ -203,12 +206,16 @@ export function GlyphSnowflake() {
           },
           uPulseAges: { value: Array.from({ length: PULSE_SLOT_COUNT }, () => -1) },
           uPulseScales: { value: Array.from({ length: PULSE_SLOT_COUNT }, () => 1) },
+          uBuildAge: { value: 0 },
+          uSwitchAge: { value: -1 },
+          uGen: { value: 0 },
         };
         const material = new THREE.ShaderMaterial({
           uniforms,
           vertexShader,
           fragmentShader,
           transparent: true,
+          depthTest: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
         });
@@ -227,7 +234,9 @@ export function GlyphSnowflake() {
         let winceAge = -1;
         let winceCooldown = 0;
         let lastInteract = performance.now();
-        let startedAt = 0;
+        let switchState = IDLE_SWITCH;
+        let buildAge = 0;
+        let booted = false;
         let animOriginMs: number | null = null;
         const noteInteract = () => {
           lastInteract = performance.now();
@@ -238,7 +247,6 @@ export function GlyphSnowflake() {
           renderer.setAnimationLoop(null);
           geometry.dispose();
           material.dispose();
-          texture.dispose();
           renderer.dispose();
           renderer.domElement.remove();
         };
@@ -250,14 +258,14 @@ export function GlyphSnowflake() {
           camera.position.z = snowflakeCameraDistance(width, height);
           camera.updateProjectionMatrix();
           points.position.x = snowflakeHorizontalOffset(width);
-          uniforms.uPointScale.value = Math.min(width, height) * 0.038;
+          uniforms.uPointScale.value = Math.min(width, height) * 0.038 * renderer.getPixelRatio();
           uniforms.uResolution.value.set(width, height);
           const face = faceCenterNdc(width, height, camera.position.z);
           uniforms.uFaceNdc.value.set(face.x, face.y);
           const nextTier = selectDensityTier(width, deviceMemory());
           if (shouldRebuildDensity(tier, nextTier)) {
             tier = nextTier;
-            replaceGeometryAttributes(geometry, mask, tier);
+            replaceGeometryAttributes(geometry, tier);
           }
         };
         const pointerNdc = (event: PointerEvent) => {
@@ -363,12 +371,19 @@ export function GlyphSnowflake() {
           happyHold = 0.75;
           noteInteract();
         };
+        const onSwitch = () => {
+          if (reducedMotion) return;
+          switchState = startSwitch(switchState);
+          noteInteract();
+        };
         window.addEventListener(FACE_HAPPY_EVENT, onHappy);
+        window.addEventListener(SNOWFLAKE_SWITCH_EVENT, onSwitch);
         window.addEventListener("pointerdown", pointerDown);
         document.documentElement.addEventListener("pointerleave", documentPointerLeave);
         const previousCleanup = cleanup;
         cleanup = () => {
           window.removeEventListener(FACE_HAPPY_EVENT, onHappy);
+          window.removeEventListener(SNOWFLAKE_SWITCH_EVENT, onSwitch);
           window.removeEventListener("pointerdown", pointerDown);
           document.documentElement.removeEventListener("pointerleave", documentPointerLeave);
           previousCleanup();
@@ -381,7 +396,8 @@ export function GlyphSnowflake() {
           dispose: cleanup,
           ready: () => {
             if (disposed) return;
-            startedAt = performance.now();
+            buildAge = 0;
+            booted = false;
             animOriginMs = null;
             const lifecycleCleanup = startGlyphRenderLifecycle({
               host,
@@ -399,10 +415,18 @@ export function GlyphSnowflake() {
                 const previous = uniforms.uTime.value;
                 const dt = previous > 0 || seconds > 0 ? Math.min(Math.max(seconds - previous, 0), 0.05) : 0;
                 uniforms.uTime.value = seconds;
-                const wakeAge = (performance.now() - startedAt) / 1000;
-                uniforms.uWake.value = reducedMotion
-                  ? 1
-                  : Math.min(1, Math.max(0, (wakeAge - 0.25) / 0.55));
+                // Accumulate only while the loop runs, so a flake below the fold builds on scroll-in.
+                buildAge += dt;
+                uniforms.uBuildAge.value = buildAge;
+                uniforms.uWake.value = reducedMotion ? 1 : faceWake(buildAge);
+                if (!booted && uniforms.uWake.value >= 1) {
+                  // Boot blink: a quick double blink once the face has fully woken.
+                  booted = true;
+                  if (!reducedMotion) uniforms.uHappyBlink.value = 0;
+                }
+                switchState = advanceSwitch(switchState, dt);
+                uniforms.uSwitchAge.value = switchState.age;
+                uniforms.uGen.value = switchState.generation;
                 const idleSec = (performance.now() - lastInteract) / 1000;
                 const sleepyTarget = reducedMotion
                   ? 0
@@ -467,16 +491,17 @@ export function GlyphSnowflake() {
                 if (resourcesDisposed) return;
                 resourcesDisposed = true;
                 window.removeEventListener(FACE_HAPPY_EVENT, onHappy);
+                window.removeEventListener(SNOWFLAKE_SWITCH_EVENT, onSwitch);
                 window.removeEventListener("pointerdown", pointerDown);
                 document.documentElement.removeEventListener("pointerleave", documentPointerLeave);
                 geometry.dispose();
                 material.dispose();
-                texture.dispose();
                 renderer.dispose();
               },
             }).cleanup;
             cleanup = () => {
               window.removeEventListener(FACE_HAPPY_EVENT, onHappy);
+              window.removeEventListener(SNOWFLAKE_SWITCH_EVENT, onSwitch);
               window.removeEventListener("pointerdown", pointerDown);
               document.documentElement.removeEventListener("pointerleave", documentPointerLeave);
               lifecycleCleanup();

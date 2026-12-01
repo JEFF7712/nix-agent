@@ -11,10 +11,12 @@ import {
   combineFaceAnger,
   faceAngerFromPointer,
   faceCenterNdc,
+  FACE_CENTER_NDC_Y,
   findFreePulseSlot,
   flashFaceHappy,
   pulseFaceDistance,
   pulseLifeForScale,
+  PULSE_BASE_LIFE,
   shouldTriggerWince,
   smoothEmotion,
 } from "../lib/faceMood";
@@ -84,7 +86,7 @@ describe("faceMood", () => {
     expect(findFreePulseSlot([-1, -1, -1])).toBe(0);
     expect(findFreePulseSlot([0.1, -1, 0.2])).toBe(1);
     expect(findFreePulseSlot([0.1, 0.2, 0.3])).toBe(-1);
-    expect(pulseLifeForScale(1)).toBeCloseTo(0.4);
+    expect(pulseLifeForScale(1)).toBeCloseTo(PULSE_BASE_LIFE);
     expect(pulseLifeForScale(6)).toBeGreaterThan(pulseLifeForScale(1));
   });
 
@@ -148,7 +150,7 @@ describe("faceMood", () => {
   });
 
   it("centers the face estimate on mobile and shifts it right on desktop", () => {
-    expect(faceCenterNdc(390)).toEqual({ x: 0, y: 0.1 });
+    expect(faceCenterNdc(390)).toEqual({ x: 0, y: FACE_CENTER_NDC_Y });
     expect(faceCenterNdc(1280).x).toBeGreaterThan(0);
   });
 
@@ -158,7 +160,7 @@ describe("faceMood", () => {
     const height = 859;
     const distance = snowflakeCameraDistance(width, height);
     const face = faceCenterNdc(width, height, distance);
-    expect(face.y).toBe(0.1);
+    expect(face.y).toBe(FACE_CENTER_NDC_Y);
     expect(face.x).toBeGreaterThan(0);
     expect(face.x).toBeLessThan(1);
     expect(snowflakeHorizontalOffset(width)).toBeGreaterThan(0);

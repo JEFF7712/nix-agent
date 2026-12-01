@@ -75,24 +75,9 @@ describe("GlyphSnowflake", () => {
     vi.unstubAllGlobals();
   });
 
-  it("does not create WebGL after unmounting while fonts initialize", async () => {
-    let resolveReady!: () => void;
-    let resolveLoad!: () => void;
-    const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
-    let readyObserved = false;
-    const load = vi.fn(() => new Promise<FontFace[]>((resolve) => {
-      resolveLoad = () => resolve([]);
-    }));
-    Object.defineProperty(document, "fonts", {
-      configurable: true,
-      value: {
-        get ready() {
-          readyObserved = true;
-          return ready;
-        },
-        load,
-      },
-    });
+  it("does not create WebGL after unmounting while the snowflake mask decodes", async () => {
+    let resolveDecode!: () => void;
+    const decode = vi.fn(() => new Promise<void>((resolve) => { resolveDecode = resolve; }));
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
       blob: vi.fn().mockResolvedValue(new Blob(["<svg />"], { type: "image/svg+xml" })),
@@ -100,39 +85,25 @@ describe("GlyphSnowflake", () => {
     vi.stubGlobal("Image", class {
       decoding = "";
       src = "";
-      decode = vi.fn().mockResolvedValue(undefined);
+      decode = decode;
     });
     vi.stubGlobal("URL", {
       ...URL,
       createObjectURL: vi.fn(() => "blob:test"),
       revokeObjectURL: vi.fn(),
     });
-    const context2d = {
-      clearRect: vi.fn(),
-      drawImage: vi.fn(),
-      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(768 * 768 * 4) })),
-      fillText: vi.fn(),
-      set fillStyle(_value: string) {},
-      set font(_value: string) {},
-      set textAlign(_value: CanvasTextAlign) {},
-      set textBaseline(_value: CanvasTextBaseline) {},
-    } as unknown as CanvasRenderingContext2D;
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext")
-      .mockImplementation((contextId: string) => contextId === "2d"
-        ? context2d
-        : {} as WebGL2RenderingContext);
+      .mockImplementation(() => ({}) as WebGL2RenderingContext);
 
     const { container, unmount } = render(<GlyphSnowflake />);
-    await waitFor(() => expect(readyObserved).toBe(true));
+    await waitFor(() => expect(decode).toHaveBeenCalledOnce());
     unmount();
-
-    await act(async () => { resolveReady(); });
-    await waitFor(() => expect(load).toHaveBeenCalledOnce());
-    await act(async () => { resolveLoad(); });
+    await act(async () => { resolveDecode(); });
 
     expect(getContext.mock.calls.filter(([contextId]) => contextId === "webgl2")).toHaveLength(0);
     expect(container.querySelector("canvas")).not.toBeInTheDocument();
     expect(container.querySelector(".glyph-snowflake")).not.toBeInTheDocument();
+    getContext.mockRestore();
     vi.unstubAllGlobals();
   });
 
