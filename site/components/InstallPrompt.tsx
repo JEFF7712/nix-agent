@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { flashFaceHappy } from "../lib/faceMood";
+import { triggerSnowflakeSwitch } from "../lib/snowflakeTimeline";
 
 export const INSTALL_PROMPT =
   "Read https://raw.githubusercontent.com/JEFF7712/nix-agent/main/docs/agent-install.md and follow every step to install nix-agent on this NixOS system, install the companion skills, and register nix-agent in my MCP settings for this machine.";
@@ -55,6 +56,7 @@ export function InstallPrompt() {
       }
       announce("Install prompt copied.");
       flashFaceHappy();
+      triggerSnowflakeSwitch();
       setCopied(true);
       clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => {

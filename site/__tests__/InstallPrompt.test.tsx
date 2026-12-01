@@ -21,7 +21,9 @@ describe("InstallPrompt", () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
     const happy = vi.fn();
+    const switchGeneration = vi.fn();
     window.addEventListener("nix-agent-face-happy", happy);
+    window.addEventListener("nix-agent-snowflake-switch", switchGeneration);
     render(<InstallPrompt />);
 
     const button = screen.getByRole("button", { name: "Copy install prompt" });
@@ -32,7 +34,9 @@ describe("InstallPrompt", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Install prompt copied.");
     expect(screen.getByRole("status")).not.toHaveClass("sr-only");
     expect(happy).toHaveBeenCalledOnce();
+    expect(switchGeneration).toHaveBeenCalledOnce();
     window.removeEventListener("nix-agent-face-happy", happy);
+    window.removeEventListener("nix-agent-snowflake-switch", switchGeneration);
   });
 
   it("clears the success announcement after a few seconds", async () => {

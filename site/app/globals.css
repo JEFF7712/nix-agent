@@ -169,7 +169,14 @@ input {
   .install-instruction,
   .install-prompt,
   .icon-links,
-  .snowflake-region {
+  .snowflake-region,
+  .switch-log-line,
+  .switch-log-caret {
+    animation: none;
+  }
+
+  .switch-log-caret-line {
+    visibility: visible;
     animation: none;
   }
 }
@@ -319,6 +326,84 @@ input {
   animation-delay: 320ms;
 }
 
+.switch-log {
+  position: absolute;
+  z-index: 1;
+  top: clamp(1.5rem, 4vw, 3.5rem);
+  right: clamp(1.5rem, 4vw, 4.5rem);
+  display: grid;
+  margin: 0;
+  color: var(--blue-soft);
+  font: 400 clamp(0.62rem, 0.75vw, 0.78rem) / 1.6 var(--font-ibm-plex-mono), monospace;
+  pointer-events: none;
+  white-space: pre;
+}
+
+/* Lines type in and later backspace out one character per step, like a terminal. */
+.switch-log-line {
+  justify-self: start;
+  animation:
+    switch-log-type var(--type-ms) steps(var(--chars)) var(--type-delay) both,
+    switch-log-erase var(--erase-ms) steps(var(--chars)) var(--erase-delay) forwards;
+}
+
+.switch-log-prompt,
+.switch-log-line[data-tone="prompt"],
+.switch-log-line[data-tone="ok"] {
+  color: var(--blue);
+}
+
+.switch-log-caret-line {
+  justify-self: start;
+  visibility: hidden;
+  animation:
+    switch-log-show 1ms var(--caret-in) forwards,
+    switch-log-hide 1ms var(--caret-out) forwards;
+}
+
+.switch-log-caret {
+  display: inline-block;
+  width: 0.55ch;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: var(--blue);
+  animation: caret-blink 1s steps(1) infinite;
+}
+
+@keyframes switch-log-type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes switch-log-erase {
+  from {
+    clip-path: inset(0);
+  }
+
+  to {
+    clip-path: inset(0 100% 0 0);
+  }
+}
+
+@keyframes switch-log-show {
+  from,
+  to {
+    visibility: visible;
+  }
+}
+
+@keyframes switch-log-hide {
+  from,
+  to {
+    visibility: hidden;
+  }
+}
+
 .glyph-snowflake {
   position: absolute;
   inset: 0;
@@ -384,6 +469,13 @@ input {
     position: relative;
     inset: auto;
     min-height: 60svh;
+  }
+
+  /* The flake sits below the fold here, so pin the log where the copy tap can see it. */
+  .switch-log {
+    position: fixed;
+    top: 1rem;
+    right: 1rem;
   }
 }
 

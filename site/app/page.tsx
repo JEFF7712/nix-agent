@@ -1,6 +1,7 @@
 import { IconLinks } from "../components/IconLinks";
 import { GlyphSnowflake } from "../components/GlyphSnowflake";
 import { InstallPrompt } from "../components/InstallPrompt";
+import { SwitchLog } from "../components/SwitchLog";
 
 export default function Home() {
   return (
@@ -30,6 +31,7 @@ export default function Home() {
         </div>
         <div aria-hidden="true" className="snowflake-region" data-testid="snowflake-region">
           <GlyphSnowflake />
+          <SwitchLog />
         </div>
       </section>
     </main>
