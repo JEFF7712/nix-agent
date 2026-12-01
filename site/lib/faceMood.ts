@@ -5,15 +5,19 @@ import {
 
 export const FACE_HAPPY_EVENT = "nix-agent-face-happy";
 export const PULSE_SLOT_COUNT = 8;
+/** Approximate screen height of the face center; tracks FACE_DROP in the geometry. */
+export const FACE_CENTER_NDC_Y = 0.06;
 
 export function flashFaceHappy() {
   if (typeof window === "undefined") return;
   window.dispatchEvent(new Event(FACE_HAPPY_EVENT));
 }
 
+export const PULSE_BASE_LIFE = 0.9;
+
 export function pulseLifeForScale(scale: number) {
   const pulseScale = Math.max(scale, 1);
-  return 0.4 * (1 + 0.35 * Math.min(1, (pulseScale - 1) / 5));
+  return PULSE_BASE_LIFE * (1 + 0.35 * Math.min(1, (pulseScale - 1) / 5));
 }
 
 /** Aspect-corrected NDC distance from a click to the face center. */
@@ -135,7 +139,7 @@ export function faceCenterNdc(
   cameraZ?: number,
 ) {
   if (viewportWidth < 768) {
-    return { x: 0, y: 0.1 };
+    return { x: 0, y: FACE_CENTER_NDC_Y };
   }
   const offset = snowflakeHorizontalOffset(viewportWidth);
   if (
@@ -146,12 +150,12 @@ export function faceCenterNdc(
     viewportHeight <= 0 ||
     cameraZ <= 0
   ) {
-    return { x: offset > 0 ? 0.38 : 0, y: 0.1 };
+    return { x: offset > 0 ? 0.38 : 0, y: FACE_CENTER_NDC_Y };
   }
   const aspect = viewportWidth / viewportHeight;
   const focal = 1 / Math.tan(((SNOWFLAKE_FOV_DEGREES * Math.PI) / 360));
   return {
     x: (offset * focal) / (aspect * cameraZ),
-    y: 0.1,
+    y: FACE_CENTER_NDC_Y,
   };
 }
