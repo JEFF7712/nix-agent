@@ -87,7 +87,6 @@ input {
   width: 0.55ch;
   height: 1.15em;
   background: var(--blue);
-  animation: caret-blink 1.06s steps(1) infinite;
 }
 
 .wordmark-sub {
@@ -109,74 +108,82 @@ input {
   }
 }
 
-@keyframes enter-up {
+/* Terminal entrance: text types out a character at a time behind a block caret, and boxes draw in
+   left to right in a few hard steps. Each element carries its own start time. */
+.type-char {
+  position: relative;
+  visibility: hidden;
+  animation: type-in 1ms var(--type-at) forwards;
+}
+
+.type-char::after {
+  position: absolute;
+  top: 0.08em;
+  bottom: 0.08em;
+  left: 100%;
+  width: 0.55ch;
+  background: currentColor;
+  content: "";
+  visibility: hidden;
+  animation: type-caret var(--type-step) steps(1) var(--type-at);
+}
+
+.wordmark-caret {
+  visibility: hidden;
+  animation:
+    type-in 1ms var(--reveal-at) forwards,
+    caret-blink 1.06s steps(1) var(--reveal-at) infinite;
+}
+
+.draw-in {
+  animation: draw-in 240ms steps(8) var(--reveal-at) both;
+}
+
+/* Constant keyframes hold their state for the whole run, so floating-point rounding at the end of
+   a 1ms animation can never leave a character hidden. */
+@keyframes type-in {
+  from,
+  to {
+    visibility: visible;
+  }
+}
+
+@keyframes type-caret {
   from {
-    opacity: 0;
-    transform: translateY(0.8rem);
+    visibility: visible;
   }
 
   to {
-    opacity: 1;
-    transform: translateY(0);
+    visibility: visible;
   }
 }
 
-@keyframes enter-fade {
+@keyframes draw-in {
   from {
-    opacity: 0;
+    clip-path: inset(0 100% 0 0);
   }
 
   to {
-    opacity: 1;
+    clip-path: inset(-1rem -1rem -2rem 0);
   }
-}
-
-.eyebrow,
-.hero-introduction,
-.install-instruction,
-.install-prompt,
-.icon-links {
-  animation: enter-up 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.eyebrow {
-  animation-delay: 60ms;
-}
-
-.hero-introduction {
-  animation-delay: 160ms;
-}
-
-.install-instruction {
-  animation-delay: 280ms;
-}
-
-.install-prompt {
-  animation-delay: 340ms;
-}
-
-.icon-links {
-  animation-delay: 420ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wordmark-caret {
-    animation: none;
-  }
-
-  .eyebrow,
-  .hero-introduction,
-  .install-instruction,
-  .install-prompt,
-  .icon-links,
-  .snowflake-region,
-  .switch-log-line,
-  .switch-log-caret {
-    animation: none;
-  }
-
+  .wordmark-caret,
+  .type-char,
+  .draw-in,
   .switch-log-caret-line {
     visibility: visible;
+    animation: none;
+  }
+
+  .type-char::after {
+    display: none;
+  }
+
+  .switch-log-line,
+  .switch-log-caret-line,
+  .switch-log-caret {
     animation: none;
   }
 }
@@ -190,7 +197,7 @@ input {
   line-height: 0.98;
 }
 
-.hero-introduction h1 span {
+.hero-introduction h1 > span {
   display: block;
   white-space: nowrap;
 }
@@ -322,8 +329,6 @@ input {
   inset: 0;
   min-width: 0;
   background: var(--black);
-  animation: enter-fade 0.7s ease both;
-  animation-delay: 320ms;
 }
 
 .switch-log {

@@ -22,6 +22,7 @@ import {
   smoothEmotion,
 } from "../lib/faceMood";
 import { startGlyphRenderLifecycle } from "../lib/glyphRenderLifecycle";
+import { HERO_TYPED_MS } from "../lib/heroTimeline";
 import { validateAndRevealGlyphRenderer } from "../lib/shaderValidation";
 import {
   type DensityTier,
@@ -100,6 +101,19 @@ function createCanonicalFallback(mask: Mask) {
   return createStaticGlyphFallback(alpha, width, height);
 }
 
+/** Hold the snowflake's heavy setup until the hero copy has finished typing itself out. */
+function waitForHeroTyped(signal: AbortSignal) {
+  const remaining = HERO_TYPED_MS - performance.now();
+  if (remaining <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, remaining);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
 async function loadCanonicalMask(signal: AbortSignal): Promise<Mask> {
   const response = await fetch("/nix-snowflake.svg", { signal });
   if (!response.ok) throw new Error(`Snowflake SVG request failed: ${response.status}`);
@@ -168,6 +182,8 @@ export function GlyphSnowflake() {
 
     void (async () => {
       try {
+        await waitForHeroTyped(abort.signal);
+        if (disposed) return;
         const mask = await loadCanonicalMask(abort.signal);
         if (disposed) return;
         setFallback(createCanonicalFallback(mask));
