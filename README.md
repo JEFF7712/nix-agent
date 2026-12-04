@@ -53,7 +53,7 @@ Then point your MCP host at the `nix-agent` executable. Both install paths
 leave sudoers alone. See the [installation and MCP configuration guide](docs/usage.md#install)
 for host registration.
 
-### Optional autonomous install
+## Agent install
 
 The [agent installer](docs/agent-install.md) enables passwordless sudo for
 activation and configures the MCP host for unprompted activation. If you want
@@ -63,35 +63,11 @@ that setup, give your coding agent this prompt.
 Read https://raw.githubusercontent.com/JEFF7712/nix-agent/main/docs/agent-install.md and follow every step to install nix-agent on this NixOS system, install the companion skills, and register nix-agent in my MCP settings for this machine.
 ```
 
-## Guardrails and rollback
-
-- **Activation is a separate choice.** Build, diff, config inspection, and
-  `check("dry-build")` run without sudo. NixOS activation and rollback use `sudo -n`
-  and fail if sudo requires interactive authentication. The module's
-  `programs.nix-agent.privilegedAutomation.enable` defaults to `false`. The
-  autonomous installer enables it for a named user and configures its host for
-  unprompted activation. nix-agent has no built-in confirmation prompt. Use MCP
-  host approvals for privileged tools if you want to review each activation.
-- **The flake pin limits accidental targeting.** `switch` and
-  `check("dry-activate")` reject remote flake refs by default and refuse another
-  checkout when a local flake pin is configured. Treat an agent that can edit
-  the pinned checkout and activate it as trusted with root access on NixOS.
-  Activation runs code from that configuration as root.
-- **Preview before switching.** Use `check("dry-build")` and `diff()` to preview
-  a change. `switch(validate=True)` requires a successful dry build before
-  activation. After a successful activation, newly failed systemd units are
-  reported as `degraded` when systemd health data is available.
-- **Rollback restores a retained generation.** Use the `rollback_generation`
-  returned by `switch` with `generations(action="rollback", generation=...)` to
-  reactivate that generation while it is still available. This does not revert
-  edits to the flake checkout, restore mutable files or databases, or undo data
-  migrations and external side effects from activation scripts or services.
-
 ## Docs
 
 - [docs/usage.md](docs/usage.md): install, MCP host config, tool surface, workflow, design notes
 - [docs/agent-install.md](docs/agent-install.md): high-trust install guide for agents
-- [docs/privileged-automation.md](docs/privileged-automation.md): default non-interactive dry-activate, switch, and rollback (opt-down for a sudo password)
+- [Guardrails and rollback](docs/privileged-automation.md)
 - [skills/nix-agent/SKILL.md](skills/nix-agent/SKILL.md): companion workflow skill
 - [skills/nix-agent-init/SKILL.md](skills/nix-agent-init/SKILL.md): repo onboarding skill
 
