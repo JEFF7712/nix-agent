@@ -75,6 +75,7 @@ for host registration.
 - [docs/usage.md](docs/usage.md): install, MCP host config, tool surface, workflow, design notes
 - [docs/agent-install.md](docs/agent-install.md): high-trust install guide for agents
 - [Guardrails and rollback](docs/privileged-automation.md)
+- [Listed on Glama](https://glama.ai/mcp/servers/JEFF7712/nix-agent)
 - [skills/nix-agent/SKILL.md](skills/nix-agent/SKILL.md): companion workflow skill
 - [skills/nix-agent-init/SKILL.md](skills/nix-agent-init/SKILL.md): repo onboarding skill
 
