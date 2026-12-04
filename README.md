@@ -11,19 +11,72 @@ operates on your actual configuration, `mcp-nixos` handles package and option
 discovery. Optional local usage logging (`NIX_AGENT_USAGE_LOG=1`) records
 per-call byte accounting; run `nix-agent usage` to summarize.
 
-The documented default is high trust: unprompted `switch` / `generations`
-and passwordless sudo narrowed to this machine's flake. Lower trust (host
-prompts, a sudo password) is an opt-down.
-
 ## Install
 
-Paste this to a coding agent (Codex, Claude Code, opencode, ...) and it does the install:
+Run the stdio MCP server directly with Nix flakes enabled. Configure your
+MCP host to launch this command, or append `-- --help` to see the CLI usage.
 
-```
-Read https://raw.githubusercontent.com/JEFF7712/nix-agent/main/docs/agent-install.md and follow every step to install nix-agent on this NixOS system, install the companion skills, and register nix-agent in my MCP settings for this machine.
+```bash
+nix run github:JEFF7712/nix-agent
 ```
 
-Or do it by hand, see [docs/usage.md](docs/usage.md#install).
+To install it system-wide on NixOS, add the input to your existing `flake.nix`,
+include `nix-agent` in the `outputs` arguments, and add the two module entries
+to your host's existing `modules` list. Replace `my-host` and `/home/alice/nixos`
+with your host attribute and the absolute path to your configuration checkout.
+
+```nix
+{
+  inputs.nix-agent.url = "github:JEFF7712/nix-agent";
+
+  outputs = { nixpkgs, nix-agent, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      modules = [
+        nix-agent.nixosModules.default
+        {
+          programs.nix-agent.enable = true;
+          programs.nix-agent.flake = /home/alice/nixos;
+        }
+      ];
+    };
+  };
+}
+```
+
+Apply the configuration from its checkout.
+
+```bash
+sudo nixos-rebuild switch --flake .#my-host
+```
+
+Then point your MCP host at the `nix-agent` executable. Both install paths
+leave sudoers alone. See the [MCP host configuration examples](docs/usage.md#mcp-host-config)
+or the [optional autonomous installer](docs/agent-install.md), which enables
+passwordless activation.
+
+## Guardrails and rollback
+
+- **Activation is a separate choice.** Build, diff, config inspection, and
+  `check("dry-build")` run without sudo. NixOS activation and rollback use `sudo -n`
+  and fail if sudo requires interactive authentication. The module's
+  `programs.nix-agent.privilegedAutomation.enable` defaults to `false`. The
+  autonomous installer enables it for a named user and configures its host for
+  unprompted activation. nix-agent has no built-in confirmation prompt. Use MCP
+  host approvals for privileged tools if you want to review each activation.
+- **The flake pin limits accidental targeting.** `switch` and
+  `check("dry-activate")` reject remote flake refs by default and refuse another
+  checkout when a local flake pin is configured. Treat an agent that can edit
+  the pinned checkout and activate it as trusted with root access on NixOS.
+  Activation runs code from that configuration as root.
+- **Preview before switching.** Use `check("dry-build")` and `diff()` to preview
+  a change. `switch(validate=True)` requires a successful dry build before
+  activation. After a successful activation, newly failed systemd units are
+  reported as `degraded` when systemd health data is available.
+- **Rollback restores a retained generation.** Use the `rollback_generation`
+  returned by `switch` with `generations(action="rollback", generation=...)` to
+  reactivate that generation while it is still available. This does not revert
+  edits to the flake checkout, restore mutable files or databases, or undo data
+  migrations and external side effects from activation scripts or services.
 
 ## Docs
 
