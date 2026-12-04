@@ -22,8 +22,12 @@ EXPECTED_TOOLS = {
 
 
 def _readme_install_prompt() -> str:
-    install_section = README.split("## Install", 1)[1].split("## Docs", 1)[0]
-    return re.search(r"```\n(.+?)\n```", install_section, re.DOTALL).group(1)
+    prompt_section = README.split("### Optional autonomous install\n", 1)[1].split(
+        "\n## ", 1
+    )[0]
+    return re.search(
+        r"^```\n(.+?)\n```$", prompt_section, re.MULTILINE | re.DOTALL
+    ).group(1)
 
 
 def _typescript_install_prompt() -> str:
