@@ -36,9 +36,10 @@ describe("docs markdown pipeline", () => {
     expect(html).toContain('href="/docs/agent-install/"');
   });
 
-  it("renders overview from README and points the banner at /banner.png", async () => {
+  it("renders the README overview with locally served images", async () => {
     const { html } = await loadDocHtml(null);
     expect(html).toContain('src="/banner.png"');
+    expect(html).toContain('src="/demo.gif"');
     expect(html).toContain('href="/docs/usage/#install"');
   });
 });

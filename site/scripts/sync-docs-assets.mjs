@@ -6,14 +6,16 @@ const siteRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const repoRoot = process.env.NIX_AGENT_REPO_ROOT
   ? path.resolve(process.env.NIX_AGENT_REPO_ROOT)
   : path.resolve(siteRoot, "..");
-const src = path.join(repoRoot, "assets/banner.png");
 const destDir = path.join(siteRoot, "public");
-const dest = path.join(destDir, "banner.png");
-
-if (!existsSync(src)) {
-  console.error(`Missing banner source: ${src}`);
-  process.exit(1);
-}
 mkdirSync(destDir, { recursive: true });
-copyFileSync(src, dest);
-console.log(`Synced ${src} -> ${dest}`);
+
+for (const asset of ["banner.png", "demo.gif"]) {
+  const src = path.join(repoRoot, "assets", asset);
+  const dest = path.join(destDir, asset);
+  if (!existsSync(src)) {
+    console.error(`Missing docs asset: ${src}`);
+    process.exit(1);
+  }
+  copyFileSync(src, dest);
+  console.log(`Synced ${src} -> ${dest}`);
+}

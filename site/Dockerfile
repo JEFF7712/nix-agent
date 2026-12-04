@@ -10,7 +10,7 @@ WORKDIR /src
 COPY site ./site
 COPY README.md ./README.md
 COPY docs/usage.md docs/agent-install.md docs/privileged-automation.md ./docs/
-COPY assets/banner.png ./assets/banner.png
+COPY assets/banner.png assets/demo.gif ./assets/
 
 ENV NIX_AGENT_REPO_ROOT=/src
 WORKDIR /src/site

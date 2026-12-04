@@ -58,8 +58,8 @@ export function rewriteDocsSrc(src: string, sourcePath: string): string {
 
   const repoPath = resolveRepoRelative(src, sourcePath);
 
-  if (repoPath === "assets/banner.png") {
-    return "/banner.png";
+  if (repoPath === "assets/banner.png" || repoPath === "assets/demo.gif") {
+    return `/${path.posix.basename(repoPath)}`;
   }
 
   if (isRepoRelativeFilePath(repoPath)) {
