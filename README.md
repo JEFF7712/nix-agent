@@ -11,6 +11,10 @@ operates on your actual configuration, `mcp-nixos` handles package and option
 discovery. Optional local usage logging (`NIX_AGENT_USAGE_LOG=1`) records
 per-call byte accounting; run `nix-agent usage` to summarize.
 
+In two local NixOS dry builds, nix-agent returned **89–93% fewer tool-output
+tokens** than unfiltered shell output while keeping the full logs available
+locally. See the benchmark in the [usage guide](docs/usage.md).
+
 ## Demo
 
 See nix-agent evaluate two SSH settings on a sample NixOS flake, find the
