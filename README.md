@@ -50,9 +50,18 @@ sudo nixos-rebuild switch --flake .#my-host
 ```
 
 Then point your MCP host at the `nix-agent` executable. Both install paths
-leave sudoers alone. See the [MCP host configuration examples](docs/usage.md#mcp-host-config)
-or the [optional autonomous installer](docs/agent-install.md), which enables
-passwordless activation.
+leave sudoers alone. See the [installation and MCP configuration guide](docs/usage.md#install)
+for host registration.
+
+### Optional autonomous install
+
+The [agent installer](docs/agent-install.md) enables passwordless sudo for
+activation and configures the MCP host for unprompted activation. If you want
+that setup, give your coding agent this prompt.
+
+```
+Read https://raw.githubusercontent.com/JEFF7712/nix-agent/main/docs/agent-install.md and follow every step to install nix-agent on this NixOS system, install the companion skills, and register nix-agent in my MCP settings for this machine.
+```
 
 ## Guardrails and rollback
 
