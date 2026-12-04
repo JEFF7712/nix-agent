@@ -1,5 +1,31 @@
 # Privileged Automation
 
+## Guardrails and rollback
+
+- **Activation is a separate choice.** Build, diff, config inspection, and
+  `check("dry-build")` run without sudo. NixOS activation and rollback use `sudo -n`
+  and fail if sudo requires interactive authentication. The module's
+  `programs.nix-agent.privilegedAutomation.enable` defaults to `false`. The
+  autonomous installer enables it for a named user and configures its host for
+  unprompted activation. nix-agent has no built-in confirmation prompt. Use MCP
+  host approvals for privileged tools if you want to review each activation.
+- **The flake pin limits accidental targeting.** `switch` and
+  `check("dry-activate")` reject remote flake refs by default and refuse another
+  checkout when a local flake pin is configured. Treat an agent that can edit
+  the pinned checkout and activate it as trusted with root access on NixOS.
+  Activation runs code from that configuration as root.
+- **Preview before switching.** Use `check("dry-build")` and `diff()` to preview
+  a change. `switch(validate=True)` requires a successful dry build before
+  activation. After a successful activation, newly failed systemd units are
+  reported as `degraded` when systemd health data is available.
+- **Rollback restores a retained generation.** Use the `rollback_generation`
+  returned by `switch` with `generations(action="rollback", generation=...)` to
+  reactivate that generation while it is still available. This does not revert
+  edits to the flake checkout, restore mutable files or databases, or undo data
+  migrations and external side effects from activation scripts or services.
+
+## Configure privileged automation
+
 The documented default for autonomous use is passwordless sudo for the
 narrow nix-agent commands, scoped to one user and one flake directory.
 nix-agent invokes `sudo -n` with the **resolved store path** of

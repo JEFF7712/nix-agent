@@ -22,9 +22,7 @@ EXPECTED_TOOLS = {
 
 
 def _readme_install_prompt() -> str:
-    prompt_section = README.split("### Optional autonomous install\n", 1)[1].split(
-        "\n## ", 1
-    )[0]
+    prompt_section = README.split("## Agent install\n", 1)[1].split("\n## ", 1)[0]
     return re.search(
         r"^```\n(.+?)\n```$", prompt_section, re.MULTILINE | re.DOTALL
     ).group(1)
