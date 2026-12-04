@@ -1,5 +1,5 @@
 # Repo-root context for site/Dockerfile. Only site/, README.md, the
-# three referenced docs/*.md files, and assets/banner.png are needed.
+# three referenced docs/*.md files, and the README images are needed.
 .git
 .github
 .worktrees

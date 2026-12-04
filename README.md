@@ -11,6 +11,13 @@ operates on your actual configuration, `mcp-nixos` handles package and option
 discovery. Optional local usage logging (`NIX_AGENT_USAGE_LOG=1`) records
 per-call byte accounting; run `nix-agent usage` to summarize.
 
+## Demo
+
+See nix-agent evaluate two SSH settings on a sample NixOS flake, find the
+module that enables SSH, and preview the system build without activating it.
+
+![nix-agent MCP demo showing SSH enabled, password authentication disabled, the SSH definition in networking.nix, and a successful dry build](assets/demo.gif)
+
 ## Agent install
 
 The [agent installer](docs/agent-install.md) enables passwordless sudo for

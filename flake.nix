@@ -112,6 +112,7 @@
           cp ${./docs/agent-install.md} "$out/docs/agent-install.md"
           cp ${./docs/privileged-automation.md} "$out/docs/privileged-automation.md"
           cp ${./assets/banner.png} "$out/assets/banner.png"
+          cp ${./assets/demo.gif} "$out/assets/demo.gif"
         '';
         nixosModuleSudoers =
           let
