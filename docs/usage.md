@@ -458,6 +458,26 @@ gave `raw_bytes: 7187`, `returned_bytes: 7975`, and a populated
 That field is the actual saving: it names the one failing `.drv` and its
 last log line directly, instead of the agent running a separate `nix log`.
 
+### Dry-build token benchmark
+
+On 2026-12-04, we ran `check("dry-build")` with nix-agent 0.15.0 and
+Nix 2.34.8 against three local NixOS configurations. We replayed the
+captured output from each `nix build --no-link --dry-run` through the
+shell tool at two output limits. We counted the shell response text and
+the MCP text content with `o200k_base`. The counts cover response text
+only.
+
+| Dry build | Unfiltered shell | Shell with a 2,000-token cap | nix-agent |
+|---|---:|---:|---:|
+| ISO | 18,417 | 3,878 | 1,293 |
+| VM | 10,577 | 4,035 | 1,180 |
+| Laptop | 485 | 485 | 644 |
+
+The shell tool applies its cap using its own estimate. On the two verbose
+builds, a shell command that kept only the last 2,000 bytes returned fewer
+tokens than nix-agent. nix-agent also returned structured status and paths
+to the full logs. Reading the full log afterward erased the initial savings.
+
 ## Design notes
 
 - The nix-agent MCP tools do no file editing or formatting. Use the host
