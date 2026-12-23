@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.16.0 - 2026-12-23
+
+- `nix-agent usage` reports outcomes per machine: switches by status,
+  failed build/check/diff/switch attempts before each applied change,
+  degraded switches with recovery by rollback or switch and time to
+  recovery, and refusals that ran no command. Per-tool stats remain as
+  diagnostics.
+- Removed `nix-agent usage --compare-shell` and the per-client call counts.
+  They measured adoption (MCP calls vs shell), not whether changes landed
+  safely.
+- Cut the companion skill to what the tools add over shell, policy, and
+  gotchas. It no longer tells agents to prefer MCP over shell. The remote
+  activation recipe moved to `docs/usage.md`.
+
 ## v0.15.0 - 2026-11-17
 
 - `eval_config` evaluates multi-attribute batches in a single `nix eval --apply`

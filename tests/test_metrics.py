@@ -244,7 +244,7 @@ def test_event_carries_context_and_outcome(monkeypatch):
     assert event["bytes_saved"] == 40
 
 
-def test_summarize_groups_by_client():
+def test_summarize_reports_time_span():
     events = [
         {
             "tool": "diff",
@@ -266,60 +266,8 @@ def test_summarize_groups_by_client():
         },
     ]
     summary = metrics.summarize(events)
-    assert summary["by_client"] == {"codex": 2, "opencode": 1}
     assert summary["first_ts"] == "2026-01-01T00:00:00Z"
     assert summary["last_ts"] == "2026-01-03T00:00:00Z"
-
-
-def test_scan_shell_history_counts_patterns(tmp_path):
-    fish = tmp_path / "fish_history"
-    fish.write_text(
-        "- cmd: sudo nixos-rebuild switch --flake .#laptop\n"
-        "  when: 1700000000\n"
-        "- cmd: ls\n"
-        "  when: 1700000001\n"
-        "- cmd: nix build .#foo\n"
-        "  when: 1700000002\n"
-    )
-    bash = tmp_path / ".bash_history"
-    bash.write_text("statix check .\nls\n")
-    shell = metrics.scan_shell_history([fish, bash])
-    assert shell["shell_nix_commands"] == 3
-    assert shell["files_scanned"] == 2
-    assert shell["by_pattern"]["nixos-rebuild"] == 1
-    assert shell["by_pattern"]["nix build"] == 1
-    assert shell["by_pattern"]["statix"] == 1
-
-
-def test_scan_shell_history_ignores_path_false_positives(tmp_path):
-    fish = tmp_path / "fish_history"
-    fish.write_text(
-        "- cmd: cd modules/home-manager/terminals/\n"
-        "- cmd: git rm --cached modules/home-manager/configs/rofi -f\n"
-        '- cmd: git commit -m "Add rofi config to home-manager"\n'
-        "- cmd: sudo pkill -f 'nixos-rebuild.*path:/home/rupan/nixos'\n"
-        "- cmd: z home-manager\n"
-        "- cmd: home-manager switch --flake .#laptop\n"
-        "- cmd: nix run github:astro/deadnix\n"
-    )
-    shell = metrics.scan_shell_history([fish])
-    assert shell["shell_nix_commands"] == 2
-    assert shell["by_pattern"]["home-manager"] == 1
-    assert shell["by_pattern"]["deadnix"] == 1
-    assert "nixos-rebuild" not in shell["by_pattern"]
-
-
-def test_format_comparison_reports_share():
-    text = metrics.format_comparison(
-        {"events": 3},
-        {
-            "shell_nix_commands": 1,
-            "files_scanned": 2,
-            "by_pattern": {"nixos-rebuild": 1},
-        },
-    )
-    assert "mcp tool calls: 3" in text
-    assert "mcp share: 75%" in text
 
 
 def test_usage_cli(monkeypatch, tmp_path, capsys):
@@ -425,3 +373,85 @@ def test_detect_client_normalizes_parent_comm(monkeypatch):
     assert metrics.detect_client() == "codex"
     monkeypatch.setattr(metrics, "_parent_comm", lambda: "custom-shell")
     assert metrics.detect_client() == "proc:custom-shell"
+
+
+def _ev(ts, tool, status, **extra):
+    return {
+        "ts": f"2026-01-01T00:{ts}Z",
+        "tool": tool,
+        "status": status,
+        "host": "laptop",
+        **extra,
+    }
+
+
+def test_outcomes_count_failed_attempts_before_apply():
+    events = [
+        _ev("00:00", "check", "failed", level="dry-build"),
+        _ev("01:00", "check", "ok", level="lint"),
+        _ev("01:30", "check", "failed", level="lint"),
+        _ev("02:00", "build", "failed", job_id="j1"),
+        _ev("02:05", "build", "failed", job_id="j1"),
+        _ev("03:00", "switch", "preflight_failed"),
+        _ev("04:00", "switch", "ok"),
+        _ev("05:00", "switch", "ok"),
+    ]
+    result = metrics.outcomes(events)
+    assert result["switches"] == {"total": 3, "ok": 2, "preflight_failed": 1}
+    assert result["applied"] == {
+        "total": 2,
+        "first_try": 1,
+        "failed_attempts_before": 3,
+    }
+
+
+def test_outcomes_track_degraded_recovery():
+    events = [
+        _ev("00:00", "switch", "degraded"),
+        _ev("00:42", "generations", "ok", action="rollback"),
+        _ev("10:00", "switch", "degraded"),
+        _ev("12:00", "switch", "ok"),
+        _ev("20:00", "switch", "degraded", mode="home-manager"),
+        _ev("21:00", "generations", "ok", action="list"),
+    ]
+    degraded = metrics.outcomes(events)["degraded"]
+    assert degraded["total"] == 3
+    assert degraded["recovered_by_rollback"] == 1
+    assert degraded["recovered_by_switch"] == 1
+    assert degraded["unresolved"] == 1
+    assert degraded["recovery"] == {"count": 2, "median_s": 81.0, "max_s": 120.0}
+
+
+def test_outcomes_recovery_is_per_system():
+    events = [
+        _ev("00:00", "switch", "degraded"),
+        {**_ev("01:00", "switch", "ok"), "host": "server"},
+    ]
+    assert metrics.outcomes(events)["degraded"]["unresolved"] == 1
+
+
+def test_outcomes_count_target_errors_separately():
+    events = [
+        _ev("00:00", "switch", "target_locked"),
+        _ev("01:00", "eval_config", "unknown_host"),
+        _ev("02:00", "generations", "unknown_generation", action="rollback"),
+        _ev("03:00", "generations", "failed", action="rollback"),
+    ]
+    result = metrics.outcomes(events)
+    assert result["target_errors"] == {
+        "target_locked": 1,
+        "unknown_generation": 1,
+        "unknown_host": 1,
+    }
+    assert result["switches"] == {"total": 0}
+    assert result["rollbacks"] == {"total": 1, "ok": 0, "failed": 1}
+
+
+def test_format_summary_leads_with_outcomes(tmp_path):
+    summary = metrics.summarize(
+        [_ev("00:00", "switch", "degraded"), _ev("00:30", "switch", "ok")]
+    )
+    text = metrics.format_summary(summary, path=tmp_path / "usage.jsonl")
+    assert "switches: 2 (degraded=1, ok=1)" in text
+    assert "recovered: rollback=0 switch=1" in text
+    assert "recovery median=30.0s" in text

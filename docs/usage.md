@@ -71,23 +71,27 @@ Summarize with:
 ```bash
 nix-agent usage
 nix-agent usage --json
-nix-agent usage --compare-shell
-nix-agent usage --compare-shell --json
 ```
 
-`--compare-shell` scans interactive shell histories (fish, bash, zsh)
-for direct nix commands (`nixos-rebuild`, `home-manager`, `nix
-build`/`eval`/`store`/`log`, `statix`, `deadnix`, `nixfmt`, `nvd`) and
-prints MCP tool calls vs shell commands with an MCP share. It only sees
-interactive shells, not agent Bash tool calls: it estimates *your* shell
-bypass. To measure *agent* bypass (agents shelling out instead of calling
-MCP tools), add a host-side hook that logs matching Bash invocations.
-Recipes: a Claude Code `PreToolUse` hook on `Bash` that appends matching
-commands to `$XDG_STATE_HOME/nix-agent/shell-bypass.jsonl`, a Codex
-`pre_tool_use` hook with the same match list, or an opencode
-`tool.execute.before` hook on `Bash`. Keep the match list identical to the
-`SHELL_PATTERNS` tuple in `src/nix_agent/metrics.py` so both sides count
-the same operations.
+The summary leads with outcomes per machine (host plus `mode`), not with
+how often agents called the tools:
+
+- `switches`: activation attempts by status (`ok`, `degraded`, `failed`,
+  `preflight_failed`).
+- `applied`: switches that activated (`ok` or `degraded`), how many applied
+  on the first try, and the total failed `build`, `diff`, `switch`, and
+  `check` dry-build/dry-activate attempts before each one. Lint findings
+  and repeated polls of the same failed build job are not counted.
+- `degraded`: switches that newly failed units, whether a later healthy
+  `switch` or successful `generations(action="rollback")` on the same
+  machine recovered them, the median and maximum time to recovery, and how
+  many remain unresolved in the log.
+- `rollbacks`: rollback attempts and their results.
+- `target_errors`: refusals that ran no command (`unknown_host`,
+  `unknown_generation`, `target_locked`, `remote_ref_rejected`,
+  `no_target`), which signal wrong-target mistakes.
+
+Per-tool call counts, durations, and byte accounting follow as diagnostics.
 
 ## Install
 
@@ -200,8 +204,7 @@ HM is integrated as a NixOS module (built into the system closure), keep
 `mode="nixos"` and switch the whole system, there is no separate HM switch. On
 a machine that has both a NixOS flake and a leftover `~/.config/home-manager`
 flake, pin the target with `$NIX_AGENT_FLAKE` or an explicit `flake_uri` so
-resolution can't pick the wrong one. See `skills/nix-agent/SKILL.md` for the
-full mode-selection guidance.
+resolution can't pick the wrong one.
 
 The surface is two tiers. The **operational core** produces structured
 operational signal and rollback safety that ad-hoc shell cannot reproduce
@@ -327,16 +330,30 @@ probes. Keep the repository's required gates and deploy script in the path.
 
 ### Remote activation fallback
 
-For hosts whose repository supports manual remote deployment, the
-[companion skill](../skills/nix-agent/SKILL.md#remote-activation-fallback)
-documents the fallback when a remote `nixos-rebuild` cannot perform the
-operation: validate and build the explicit host closure, record the remote
-running/profile realpaths and failed-unit baseline, copy the closure,
-compare the remote closures, set the remote system profile, and activate
-the copied closure with `switch-to-configuration switch`. Verify running
-closure identity, new unit failures, activation warnings, and application
-behavior. Keep required fleet drain/readiness/uncordon orchestration in
-the repository deployer.
+For hosts whose repository supports manual remote deployment, use this
+fallback when a remote `nixos-rebuild` cannot perform the operation. Keep
+required fleet drain/readiness/uncordon orchestration in the repository
+deployer.
+
+1. Run the repository's validation and deployment preflight for the exact
+   source revision.
+2. Over SSH, record the realpaths of `/run/current-system` and
+   `/nix/var/nix/profiles/system`, generation IDs, and failed systemd units.
+   Keep the running closure and profile target separately for rollback.
+3. Build that host's `config.system.build.toplevel` with `build()` (or
+   `nix build --no-link --print-out-paths` with the explicit flake and
+   quoted host attribute) and keep the store path.
+4. Copy the closure with `nix copy --to` and the target's verified SSH store
+   URL. Follow its documented store-trust workflow if copying is rejected.
+5. On the remote host, compare the recorded running closure and the new
+   closure with `nix store diff-closures`, checking the exit status.
+6. On that host, set the system profile with
+   `sudo -n nix-env -p /nix/var/nix/profiles/system --set` and the new store
+   path, then run that closure's `bin/switch-to-configuration switch` under
+   `sudo -n`. Record each exit status; profile movement alone is not proof
+   of activation.
+7. Verify `/run/current-system`, compare failed units with the baseline,
+   inspect activation warnings, and run service/cluster runtime probes.
 
 If profile setting succeeds and activation fails, record both outcomes and
 recover using the captured baseline: restore the previous profile target,
