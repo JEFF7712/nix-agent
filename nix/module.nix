@@ -100,7 +100,7 @@ in
       Set NIX_AGENT_USAGE_LOG=1 on the wrapped nix-agent binary so every
       MCP tool call appends one JSON line to
       $XDG_STATE_HOME/nix-agent/usage.jsonl. Summarize with
-      `nix-agent usage` (add --compare-shell for MCP vs shell counts).
+      `nix-agent usage` (switch outcomes, recovery, and per-tool calls).
     '';
   };
 

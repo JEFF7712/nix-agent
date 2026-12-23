@@ -28,7 +28,7 @@ def main() -> None:
 
     usage = sub.add_parser(
         "usage",
-        help="Summarize local MCP tool usage from the JSONL usage log.",
+        help="Summarize switch outcomes and tool calls from the JSONL usage log.",
     )
     usage.add_argument(
         "--path",
@@ -41,12 +41,6 @@ def main() -> None:
         "--json",
         action="store_true",
         help="Print the summary as JSON instead of text.",
-    )
-    usage.add_argument(
-        "--compare-shell",
-        action="store_true",
-        help="Also scan interactive shell histories for direct nix commands "
-        "and compare against MCP tool calls.",
     )
 
     args = parser.parse_args()
@@ -82,18 +76,13 @@ def main() -> None:
 
         path = args.path if args.path is not None else metrics.log_path()
         summary = metrics.summarize(metrics.load_events(path))
-        shell = metrics.scan_shell_history() if args.compare_shell else None
         if args.json:
             payload = dict(summary)
             payload["path"] = str(path)
-            if shell is not None:
-                payload["shell"] = shell
             json.dump(payload, sys.stdout, indent=2)
             sys.stdout.write("\n")
         else:
             sys.stdout.write(metrics.format_summary(summary, path=path))
-            if shell is not None:
-                sys.stdout.write(metrics.format_comparison(summary, shell))
         return
 
     build_server().run(transport="stdio")

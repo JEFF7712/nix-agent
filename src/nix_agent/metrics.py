@@ -1,19 +1,24 @@
-"""Local usage logging for evaluating nix-agent value while dogfooding.
+"""Local usage logging for measuring nix-agent outcomes while dogfooding.
 
 Off by default. Set NIX_AGENT_USAGE_LOG=1 to append one JSON line per MCP
 tool call under XDG state (no network). Override the path with
 NIX_AGENT_USAGE_LOG_PATH. Set NIX_AGENT_CLIENT to tag events with the
 calling agent; otherwise the client is inferred from host env vars.
+
+`summarize` reports what happened to the machine (switches that degraded,
+how fast they recovered, failed attempts before a change applied), not how
+often agents chose these tools.
 """
 
 from __future__ import annotations
 
+import calendar
 import functools
 import importlib.metadata
 import json
 import os
-import re
 import socket
+import statistics
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,21 +45,6 @@ _KWARG_KEYS = (
     "against",
     "validate",
     "full_log",
-)
-
-# Shell commands that overlap nix-agent's tool surface. Used by
-# scan_shell_history to estimate MCP use vs direct-shell bypass.
-SHELL_PATTERNS = (
-    "nixos-rebuild",
-    "home-manager",
-    "nix build",
-    "nix eval",
-    "nix store",
-    "nix log",
-    "statix",
-    "deadnix",
-    "nixfmt",
-    "nvd",
 )
 
 _TRUNCATION_MARKER = "[nix-agent:"
@@ -324,9 +314,151 @@ def load_events(path: Path | None = None) -> list[dict[str, Any]]:
     return events
 
 
+# Statuses that mean the tool refused before running anything: the agent
+# aimed at the wrong target or generation.
+TARGET_ERROR_STATUSES = frozenset(
+    {
+        "no_target",
+        "unknown_host",
+        "unknown_generation",
+        "target_locked",
+        "remote_ref_rejected",
+    }
+)
+
+_APPLIED_SWITCH_STATUSES = frozenset({"ok", "degraded"})
+
+
+def _parse_ts(value: object) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return float(calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ")))
+    except ValueError:
+        return None
+
+
+def _system_key(event: Mapping[str, Any]) -> tuple[str, str]:
+    """The activated system: switch and rollback are local-only, so host
+    plus mode identifies it even when the flake URI was auto-resolved."""
+    return (str(event.get("host") or "unknown"), str(event.get("mode") or "nixos"))
+
+
+def _is_failed_attempt(event: Mapping[str, Any]) -> bool:
+    """A build, dry-build/dry-activate, diff, or switch that did not get
+    the change through. Lint findings are style, not a failed attempt."""
+    tool = event.get("tool")
+    status = event.get("status")
+    if tool == "check" and event.get("level") == "lint":
+        return False
+    if tool in {"build", "check", "diff", "switch"}:
+        return status in {"failed", "preflight_failed"} or bool(event.get("error"))
+    return False
+
+
+def outcomes(events: list[dict[str, Any]]) -> dict[str, Any]:
+    """Score what tool calls did to each machine.
+
+    - applied: switches that activated, and how many failed build/check/
+      diff/switch attempts preceded each since the previous one.
+    - degraded: switches that newly failed units, whether a later healthy
+      switch or successful rollback on the same system recovered them,
+      and how long that took.
+    - target_errors: refusals that ran nothing (wrong host, pin, etc.).
+    """
+    switches: dict[str, int] = {}
+    rollbacks = {"total": 0, "ok": 0, "failed": 0}
+    applied = 0
+    first_try = 0
+    failed_before_apply = 0
+    degraded_total = 0
+    by_rollback = 0
+    by_switch = 0
+    recovery_s: list[float] = []
+    target_errors: dict[str, int] = {}
+
+    pending_failures: dict[tuple[str, str], int] = {}
+    seen_failed_jobs: set[str] = set()
+    open_incidents: dict[tuple[str, str], float | None] = {}
+
+    ordered = sorted(
+        enumerate(events),
+        key=lambda pair: (str(pair[1].get("ts") or ""), pair[0]),
+    )
+    for _, event in ordered:
+        tool = event.get("tool")
+        status = event.get("status")
+        key = _system_key(event)
+        ts = _parse_ts(event.get("ts"))
+
+        if isinstance(status, str) and status in TARGET_ERROR_STATUSES:
+            target_errors[status] = target_errors.get(status, 0) + 1
+            continue
+
+        if _is_failed_attempt(event):
+            job_id = event.get("job_id")
+            if isinstance(job_id, str) and job_id:
+                if job_id in seen_failed_jobs:
+                    continue
+                seen_failed_jobs.add(job_id)
+            pending_failures[key] = pending_failures.get(key, 0) + 1
+
+        if tool == "switch":
+            name = str(status) if status is not None else "error"
+            switches[name] = switches.get(name, 0) + 1
+            if status in _APPLIED_SWITCH_STATUSES:
+                applied += 1
+                before = pending_failures.pop(key, 0)
+                failed_before_apply += before
+                if before == 0:
+                    first_try += 1
+            if status == "ok" and key in open_incidents:
+                started = open_incidents.pop(key)
+                by_switch += 1
+                if started is not None and ts is not None:
+                    recovery_s.append(ts - started)
+            if status == "degraded":
+                degraded_total += 1
+                open_incidents.setdefault(key, ts)
+
+        elif tool == "generations" and event.get("action") == "rollback":
+            rollbacks["total"] += 1
+            if status == "ok":
+                rollbacks["ok"] += 1
+                if key in open_incidents:
+                    started = open_incidents.pop(key)
+                    by_rollback += 1
+                    if started is not None and ts is not None:
+                        recovery_s.append(ts - started)
+            else:
+                rollbacks["failed"] += 1
+
+    recovery: dict[str, Any] = {"count": len(recovery_s)}
+    if recovery_s:
+        recovery["median_s"] = round(statistics.median(recovery_s), 1)
+        recovery["max_s"] = round(max(recovery_s), 1)
+
+    return {
+        "switches": {"total": sum(switches.values()), **dict(sorted(switches.items()))},
+        "applied": {
+            "total": applied,
+            "first_try": first_try,
+            "failed_attempts_before": failed_before_apply,
+        },
+        "degraded": {
+            "total": degraded_total,
+            "recovered_by_rollback": by_rollback,
+            "recovered_by_switch": by_switch,
+            "unresolved": len(open_incidents),
+            "recovery": recovery,
+        },
+        "rollbacks": rollbacks,
+        "target_errors": dict(sorted(target_errors.items())),
+    }
+
+
 def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
     by_tool: dict[str, dict[str, Any]] = {}
-    by_client: dict[str, int] = {}
     job_bytes: dict[tuple[str, str], dict[str, Any]] = {}
     total_raw = 0
     total_returned = 0
@@ -341,8 +473,6 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
 
     for event in events:
         tool = str(event.get("tool") or "unknown")
-        client = str(event.get("client") or "unknown")
-        by_client[client] = by_client.get(client, 0) + 1
         ts = event.get("ts")
         if isinstance(ts, str) and ts:
             if first_ts is None or ts < first_ts:
@@ -461,7 +591,7 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
         "bytes_saved": total_raw - total_returned if accounted else 0,
         "accounted_calls": accounted,
         "by_tool": tools_out,
-        "by_client": dict(sorted(by_client.items(), key=lambda kv: -kv[1])),
+        "outcomes": outcomes(events),
         "first_ts": first_ts,
         "last_ts": last_ts,
     }
@@ -471,6 +601,44 @@ def _format_counts(counts: Mapping[str, int]) -> str:
     return ", ".join(f"{name}={count}" for name, count in counts.items())
 
 
+def _format_outcomes(result: Mapping[str, Any]) -> list[str]:
+    if not result:
+        return []
+    switches = dict(result["switches"])
+    total = switches.pop("total")
+    applied = result["applied"]
+    degraded = result["degraded"]
+    rollbacks = result["rollbacks"]
+    lines = ["outcomes:"]
+    switch_line = f"  switches: {total}"
+    if switches:
+        switch_line += f" ({_format_counts(switches)})"
+    lines.append(switch_line)
+    lines.append(
+        f"  applied: {applied['total']}  first try: {applied['first_try']}  "
+        f"failed attempts before apply: {applied['failed_attempts_before']}"
+    )
+    degraded_line = (
+        f"  degraded: {degraded['total']}  "
+        f"recovered: rollback={degraded['recovered_by_rollback']} "
+        f"switch={degraded['recovered_by_switch']}  "
+        f"unresolved: {degraded['unresolved']}"
+    )
+    recovery = degraded["recovery"]
+    if recovery.get("count"):
+        degraded_line += (
+            f"  recovery median={recovery['median_s']}s max={recovery['max_s']}s"
+        )
+    lines.append(degraded_line)
+    lines.append(
+        f"  rollbacks: {rollbacks['total']} "
+        f"(ok={rollbacks['ok']}, failed={rollbacks['failed']})"
+    )
+    if result["target_errors"]:
+        lines.append("  target errors: " + _format_counts(result["target_errors"]))
+    return lines
+
+
 def format_summary(summary: Mapping[str, Any], *, path: Path) -> str:
     lines = [
         f"usage log: {path}",
@@ -478,6 +646,7 @@ def format_summary(summary: Mapping[str, Any], *, path: Path) -> str:
         f"failed: {summary['failed']}  running: {summary['running']}  "
         f"errors: {summary['errors']}",
     ]
+    lines.extend(_format_outcomes(summary.get("outcomes") or {}))
     if summary.get("other"):
         lines.append("other statuses: " + _format_counts(summary["other"]))
     first_ts = summary.get("first_ts")
@@ -488,12 +657,6 @@ def format_summary(summary: Mapping[str, Any], *, path: Path) -> str:
         lines.append(
             f"bytes: raw={summary['raw_bytes']}  returned={summary['returned_bytes']}  "
             f"saved={summary['bytes_saved']}  (over {summary['accounted_calls']} calls)"
-        )
-    by_client = summary.get("by_client") or {}
-    if by_client:
-        lines.append(
-            "by client: "
-            + ", ".join(f"{name}={count}" for name, count in by_client.items())
         )
     by_tool = summary.get("by_tool") or {}
     if by_tool:
@@ -514,133 +677,4 @@ def format_summary(summary: Mapping[str, Any], *, path: Path) -> str:
             lines.append("  ".join(parts))
     else:
         lines.append("no events yet")
-    return "\n".join(lines) + "\n"
-
-
-def _fish_history_commands(path: Path) -> list[str]:
-    """Parse fish_history `- cmd: ...` entries. Best effort; skips decode
-    errors so one bad line never breaks the comparison."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    commands: list[str] = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("- cmd:"):
-            commands.append(stripped[len("- cmd:") :].strip())
-        elif stripped.startswith("cmd:"):
-            commands.append(stripped[len("cmd:") :].strip())
-    return commands
-
-
-def _plain_history_commands(path: Path, *, skip_prefix: str | None = None) -> list[str]:
-    """bash/zsh plain-history files: one command per line, optionally
-    skipping extended-history timestamp lines."""
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return []
-    commands: list[str] = []
-    for line in text.splitlines():
-        if skip_prefix and line.startswith(skip_prefix):
-            continue
-        stripped = line.strip()
-        if stripped:
-            commands.append(stripped)
-    return commands
-
-
-def shell_history_paths() -> list[Path]:
-    home = Path.home()
-    candidates = [
-        home / ".local" / "share" / "fish" / "fish_history",
-        home / ".bash_history",
-        home / ".zsh_history",
-    ]
-    return [p for p in candidates if p.is_file()]
-
-
-def compile_shell_pattern(pattern: str) -> re.Pattern:
-    """Build a regex matching command execution of `pattern` in shell history.
-    Avoids false positives from directory paths (e.g. `modules/home-manager/...`)
-    or arguments to other tools (e.g. `git`, `cd`, `rm`)."""
-    prefix = r"(?:^|[;&|(`]\s*)"
-    wrappers = r"(?:(?:sudo|doas|exec|env|time|nohup)(?:\s+-[^\s]+)*\s+)*"
-    if " " in pattern:
-        parts = pattern.split()
-        pattern_str = (
-            rf"{prefix}{wrappers}(?:[^\s;&|()]*/)?{re.escape(parts[0])}"
-            rf"(?:\s+-[^\s]+)*\s+{re.escape(parts[1])}(?=[\s;&|)`']|$)"
-        )
-    else:
-        direct = (
-            rf"{prefix}{wrappers}(?:[^\s;&|()]*/)?{re.escape(pattern)}"
-            rf"(?=[\s;&|)`']|$)"
-        )
-        nix_run = (
-            rf"{prefix}{wrappers}(?:[^\s;&|()]*/)?nix(?:\s+-[^\s]+)*\s+run"
-            rf"\s+[^\s;&|]*[#/]{re.escape(pattern)}(?=[\s;&|)`']|$)"
-        )
-        pattern_str = rf"(?:{direct})|(?:{nix_run})"
-    return re.compile(pattern_str)
-
-
-_COMPILED_SHELL_PATTERNS = {p: compile_shell_pattern(p) for p in SHELL_PATTERNS}
-
-
-def scan_shell_history(paths: list[Path] | None = None) -> dict[str, Any]:
-    """Count shell-history lines that overlap nix-agent's tool surface.
-
-    This only sees interactive shells, not agent Bash tool calls, so it
-    estimates *your* shell bypass, not agent bypass. Agent bypass needs
-    host-side hooks; see docs/usage.md.
-    """
-    targets = paths if paths is not None else shell_history_paths()
-    by_pattern: dict[str, int] = {pattern: 0 for pattern in SHELL_PATTERNS}
-    total = 0
-    files = 0
-    for path in targets:
-        if path.name == "fish_history":
-            commands = _fish_history_commands(path)
-        elif path.name == ".zsh_history":
-            commands = _plain_history_commands(path, skip_prefix=":")
-        else:
-            commands = _plain_history_commands(path)
-        if commands:
-            files += 1
-        for command in commands:
-            matched = False
-            for pattern, regex in _COMPILED_SHELL_PATTERNS.items():
-                if regex.search(command):
-                    by_pattern[pattern] += 1
-                    matched = True
-            if matched:
-                total += 1
-    return {
-        "shell_nix_commands": total,
-        "files_scanned": files,
-        "by_pattern": {k: v for k, v in by_pattern.items() if v},
-    }
-
-
-def format_comparison(summary: Mapping[str, Any], shell: Mapping[str, Any]) -> str:
-    mcp = int(summary.get("events") or 0)
-    direct = int(shell.get("shell_nix_commands") or 0)
-    lines = [
-        f"mcp tool calls: {mcp}  vs  shell nix commands: {direct}",
-    ]
-    if mcp or direct:
-        share = (100.0 * mcp / (mcp + direct)) if (mcp + direct) else 0.0
-        lines.append(f"mcp share: {share:.0f}% of recorded nix operations")
-    lines.append(
-        f"(shell history covers {shell.get('files_scanned', 0)} file(s); "
-        "interactive shells only, not agent Bash tool calls)"
-    )
-    by_pattern = shell.get("by_pattern") or {}
-    if by_pattern:
-        lines.append(
-            "shell by pattern: "
-            + ", ".join(f"{name}={count}" for name, count in by_pattern.items())
-        )
     return "\n".join(lines) + "\n"

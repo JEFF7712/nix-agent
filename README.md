@@ -8,8 +8,9 @@ plus eval, locate, and check for config introspection.
 
 It pairs with [`mcp-nixos`](https://github.com/utensils/mcp-nixos). nix-agent
 operates on your actual configuration, `mcp-nixos` handles package and option
-discovery. Optional local usage logging (`NIX_AGENT_USAGE_LOG=1`) records
-per-call byte accounting; run `nix-agent usage` to summarize.
+discovery. Optional local usage logging (`NIX_AGENT_USAGE_LOG=1`) records each
+call; `nix-agent usage` reports switch outcomes, such as degraded switches and
+time to recovery.
 
 In two local NixOS dry builds, nix-agent returned **89–93% fewer tool-output
 tokens** than unfiltered shell output while keeping the full logs available
